@@ -78,16 +78,29 @@ export const TrackService = {
   },
   // Note: Endpoint is /track/upload based on SecurityConfig
   create: async (data: Partial<TrackDto> | FormData) => {
-    if (isFormData(data)) {
-      return api.post('/track/upload', data, { headers: { 'Content-Type': 'multipart/form-data' } });
+    // Track endpoints in this backend commonly bind via @RequestParam / @ModelAttribute.
+    // Sending JSON can result in null fields being persisted, so prefer FormData.
+    if (!isFormData(data)) {
+      const fd = new FormData();
+      Object.entries(data).forEach(([key, value]) => {
+        if (value === undefined || value === null) return;
+        fd.append(key, String(value));
+      });
+      return api.post('/track/upload', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
     }
-    return api.post('/track/upload', data);
+    return api.post('/track/upload', data, { headers: { 'Content-Type': 'multipart/form-data' } });
   },
   update: async (id: number, data: Partial<TrackDto> | FormData) => {
-    if (isFormData(data)) {
-      return api.patch(`/track/update/${id}`, data, { headers: { 'Content-Type': 'multipart/form-data' } });
+    // Same rationale as create(): prefer FormData to satisfy Spring parameter binding.
+    if (!isFormData(data)) {
+      const fd = new FormData();
+      Object.entries(data).forEach(([key, value]) => {
+        if (value === undefined || value === null) return;
+        fd.append(key, String(value));
+      });
+      return api.patch(`/track/update/${id}`, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
     }
-    return api.patch(`/track/update/${id}`, data);
+    return api.patch(`/track/update/${id}`, data, { headers: { 'Content-Type': 'multipart/form-data' } });
   },
   delete: async (id: number) => {
     return api.delete(`/track/delete/${id}`);

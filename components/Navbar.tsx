@@ -1,6 +1,8 @@
-import React, { useState, useEffect } from 'react';
-import { Menu, X, User, Sun, Moon, Music, AudioWaveform, LayoutDashboard } from 'lucide-react';
+import React, { useRef, useState, useEffect } from 'react';
+import { Menu, X, Sun, Moon, AudioWaveform, LayoutDashboard, Camera } from 'lucide-react';
 import { useAuth0 } from '@auth0/auth0-react';
+import { toast } from 'react-toastify';
+import { UploadService } from '../services/api';
 
 interface NavbarProps {
   toggleTheme: () => void;
@@ -13,6 +15,46 @@ const Navbar: React.FC<NavbarProps> = ({ toggleTheme, isDarkMode, onOpenAdmin, i
   const [isOpen, setIsOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const { loginWithPopup, logout, isAuthenticated, user } = useAuth0();
+
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const [avatarUrl, setAvatarUrl] = useState<string>('');
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+
+  const avatarStorageKey = `dj-pimpim:avatarUrl:${String((user as any)?.sub || 'anon')}`;
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setAvatarUrl('');
+      return;
+    }
+    const stored = typeof localStorage !== 'undefined' ? localStorage.getItem(avatarStorageKey) : null;
+    setAvatarUrl(stored || String((user as any)?.picture || ''));
+  }, [isAuthenticated, avatarStorageKey, user]);
+
+  const onPickAvatar = () => {
+    if (!isAuthenticated) return;
+    avatarInputRef.current?.click();
+  };
+
+  const onAvatarFile = async (file: File | null) => {
+    if (!file) return;
+    try {
+      setIsUploadingAvatar(true);
+      const url = await UploadService.uploadImage(file);
+      setIsUploadingAvatar(false);
+
+      try {
+        localStorage.setItem(avatarStorageKey, url);
+      } catch {
+        // ignore
+      }
+      setAvatarUrl(url);
+      toast.success('Avatar updated.');
+    } catch (e: any) {
+      setIsUploadingAvatar(false);
+      toast.error(e?.message || 'Avatar upload failed.');
+    }
+  };
 
   useEffect(() => {
     const handleScroll = () => {
@@ -110,7 +152,31 @@ const Navbar: React.FC<NavbarProps> = ({ toggleTheme, isDarkMode, onOpenAdmin, i
                </button>
              ) : (
                <div className="flex items-center gap-3">
-                 <img src={user?.picture} alt="User" className="w-8 h-8 rounded-full border border-mustard-500" />
+                 <input
+                   ref={avatarInputRef}
+                   type="file"
+                   accept="image/*"
+                   className="hidden"
+                   onChange={(e) => onAvatarFile(e.target.files?.[0] || null)}
+                 />
+                 <button
+                   type="button"
+                   onClick={onPickAvatar}
+                   className="relative w-8 h-8 rounded-full border border-mustard-500 overflow-hidden hover:opacity-90 transition-opacity"
+                   title={isUploadingAvatar ? 'Uploading…' : 'Change avatar'}
+                   disabled={isUploadingAvatar}
+                 >
+                   {avatarUrl ? (
+                     <img src={avatarUrl} alt="User" className="w-full h-full object-cover" />
+                   ) : (
+                     <div className="w-full h-full bg-black/30 flex items-center justify-center text-mustard-500">
+                       <AudioWaveform className="w-4 h-4" />
+                     </div>
+                   )}
+                   <div className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-mustard-500 text-black flex items-center justify-center border border-black/40">
+                     <Camera size={10} />
+                   </div>
+                 </button>
                  <button 
                     onClick={() => logout({ logoutParams: { returnTo: window.location.origin } })}
                     className={`text-xs ${iconColorClass}`}

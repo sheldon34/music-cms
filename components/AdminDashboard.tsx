@@ -1,7 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { Trash2, Edit2, Plus, Save, X, Music, Calendar, ShoppingBag } from 'lucide-react';
+import { toast } from 'react-toastify';
 import { EventsDto, MerchandiseDto, TrackDto, EventStatus, TrackSource } from '../types';
 import { EventService, MerchandiseService, TrackService, UploadService } from '../services/api';
+import { getYouTubeId, isSpotifyUrl, normalizeYoutubeUrl } from '../utils/media';
+import { normalizeDateToIsoYmd } from '../utils/date';
 
 interface AdminDashboardProps {
   events: EventsDto[];
@@ -17,7 +20,9 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ events, merch, tracks, 
   const [activeTab, setActiveTab] = useState<Tab>('EVENTS');
   const [editingItem, setEditingItem] = useState<any | null>(null);
   const [isCreating, setIsCreating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+
+  const [deleteConfirm, setDeleteConfirm] = useState<{ id: number; type: Tab } | null>(null);
+
 
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
@@ -30,29 +35,34 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ events, merch, tracks, 
   // --- Handlers ---
 
   const handleDelete = async (id: number, type: Tab) => {
-    if (!window.confirm("Are you sure you want to delete this item?")) return;
     try {
       if (type === 'EVENTS') await EventService.delete(id);
       if (type === 'MERCH') await MerchandiseService.delete(id);
       if (type === 'MUSIC') await TrackService.delete(id);
       refreshData();
+      toast.success('Deleted successfully.');
     } catch (err) {
       console.error(err);
-      setError("Failed to delete item.");
+      toast.error('Failed to delete item.');
     }
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteConfirm) return;
+    const { id, type } = deleteConfirm;
+    setDeleteConfirm(null);
+    await handleDelete(id, type);
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
     setImageUploadError(null);
     try {
       // If a file is selected, upload it first and store only the resulting CDN URL in the payload.
       if (imageFile && (activeTab === 'EVENTS' || activeTab === 'MERCH')) {
         if (!canUploadImage) {
-          throw new Error(
-            'Image upload endpoint not configured. Set VITE_MEDIA_UPLOAD_PATH (relative) or VITE_MEDIA_UPLOAD_URL (absolute), or paste a CDN URL directly.'
-          );
+          toast.error('Image upload not configured. Set VITE_MEDIA_UPLOAD_PATH or VITE_MEDIA_UPLOAD_URL, or paste a CDN URL.');
+          return;
         }
 
         setIsUploadingImage(true);
@@ -72,17 +82,68 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ events, merch, tracks, 
       }
 
       if (activeTab === 'EVENTS') {
-        const payload = editingItem as EventsDto;
-        if (isCreating) await EventService.create(payload);
-        else await EventService.update(payload.id, payload);
+        const raw: any = editingItem || {};
+        const toNumOrUndef = (v: any) => {
+          const s = String(v ?? '').trim();
+          if (!s) return undefined;
+          const n = Number(s);
+          return Number.isFinite(n) ? n : undefined;
+        };
+
+        const payload: Partial<EventsDto> = {
+          title: String(raw.title || ''),
+          venueName: String(raw.venueName || ''),
+          location: String(raw.location || ''),
+          startDate: normalizeDateToIsoYmd(String(raw.startDate || '')),
+          ticketLink: String(raw.ticketLink || ''),
+          imageUrl: String(raw.imageUrl || ''),
+          status: (raw.status as any) || EventStatus.UPCOMING,
+          locationLongitude: toNumOrUndef(raw.locationLongitude ?? raw.LocationLongitude),
+          locationLatitude: toNumOrUndef(raw.locationLatitude ?? raw.LocationLatitude),
+        };
+
+        if (isCreating) {
+          await EventService.create(payload);
+        } else {
+          const id = Number(raw.id);
+          if (!Number.isFinite(id)) {
+            toast.error('Cannot update event: missing id.');
+            return;
+          }
+          (payload as any).id = id;
+          await EventService.update(id, payload);
+        }
+        toast.success(isCreating ? 'Event created.' : 'Event updated.');
       } else if (activeTab === 'MERCH') {
         const payload = editingItem as MerchandiseDto;
         if (isCreating) await MerchandiseService.create(payload);
         else await MerchandiseService.update(payload.merchandiseId, payload);
+        toast.success(isCreating ? 'Merch item created.' : 'Merch item updated.');
       } else if (activeTab === 'MUSIC') {
-        const payload = editingItem as TrackDto;
-        if (isCreating) await TrackService.create(payload);
-        else await TrackService.update(payload.id, payload);
+        const current = editingItem as Partial<TrackDto>;
+        const minimalPayload: Partial<TrackDto> = {
+          id: current.id,
+          videoId: String(current.videoId || '').trim(),
+          type: (current.type as any) || TrackSource.YOUTUBE,
+          storageUrl: String(current.storageUrl || '').trim(),
+        };
+
+        if (isCreating) {
+          // For creates, do not send id.
+          delete (minimalPayload as any).id;
+          await TrackService.create(minimalPayload);
+          toast.success('Track created.');
+        } else {
+          const id = Number(current.id);
+          if (!Number.isFinite(id)) {
+            toast.error('Cannot update track: missing id.');
+            return;
+          }
+          // Ensure body id matches path id to avoid backend upsert weirdness.
+          minimalPayload.id = id as any;
+          await TrackService.update(id, minimalPayload);
+          toast.success('Track updated.');
+        }
       }
       setEditingItem(null);
       setIsCreating(false);
@@ -90,21 +151,44 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ events, merch, tracks, 
     } catch (err) {
       console.error(err);
       setIsUploadingImage(false);
-      setError("Failed to save item. Check console for details.");
+      toast.error('Failed to save item. Check console for details.');
     }
   };
 
-  const startEdit = (item: any) => {
-    setEditingItem(item);
+  const startEdit = (item: any, tab: Tab = activeTab) => {
+    // Ensure the correct form renders even if state changes or buttons are reused.
+    setActiveTab(tab);
+
+    if (tab === 'MUSIC') {
+      const t: any = item || {};
+      const id = t.id ?? t.trackId ?? t.trackID ?? t.ID;
+      const videoId = t.videoId ?? t.videoID ?? t.video_id ?? t.youtubeId ?? t.youtubeID;
+      const storageUrl = t.storageUrl ?? t.storageURL ?? t.storage_url ?? t.url ?? t.streamUrl;
+      const type = t.type ?? t.source ?? TrackSource.YOUTUBE;
+
+      setEditingItem({
+        id,
+        videoId: String(videoId || ''),
+        type: (type as any) || TrackSource.YOUTUBE,
+        storageUrl: String(storageUrl || ''),
+      });
+    } else if (tab === 'EVENTS') {
+      const e: any = item || {};
+      setEditingItem({
+        ...e,
+        startDate: normalizeDateToIsoYmd(String(e.startDate || '')),
+      });
+    } else {
+      setEditingItem(item);
+    }
+
     setIsCreating(false);
-    setError(null);
     setImageFile(null);
     setIsUploadingImage(false);
     setImageUploadError(null);
   };
 
   const startCreate = () => {
-    setError(null);
     setIsCreating(true);
     setImageFile(null);
     setIsUploadingImage(false);
@@ -120,7 +204,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ events, merch, tracks, 
       } as Partial<MerchandiseDto>);
     } else if (activeTab === 'MUSIC') {
       setEditingItem({
-        title: '', videoId: '', type: TrackSource.YOUTUBE, storageUrl: ''
+        videoId: '', type: TrackSource.YOUTUBE, storageUrl: ''
       } as Partial<TrackDto>);
     }
   };
@@ -130,6 +214,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ events, merch, tracks, 
     if (!imageFile) return;
     if (!canUploadImage) {
       setImageUploadError('Upload endpoint not configured. Set VITE_MEDIA_UPLOAD_PATH or VITE_MEDIA_UPLOAD_URL.');
+      toast.error('Upload endpoint not configured.');
       return;
     }
 
@@ -140,10 +225,13 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ events, merch, tracks, 
 
       setEditingItem({ ...editingItem, [field]: uploadedUrl });
       setImageFile(null);
+
+      toast.success('Image uploaded.');
     } catch (e: any) {
       console.error(e);
       setIsUploadingImage(false);
       setImageUploadError(e?.message || 'Image upload failed.');
+      toast.error(e?.message || 'Image upload failed.');
     }
   };
 
@@ -164,6 +252,22 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ events, merch, tracks, 
       <input className="input-field" placeholder="Location" value={editingItem.location} onChange={e => setEditingItem({...editingItem, location: e.target.value})} required />
       <input type="date" className="input-field" value={editingItem.startDate} onChange={e => setEditingItem({...editingItem, startDate: e.target.value})} required />
       <input className="input-field" placeholder="Ticket Link" value={editingItem.ticketLink} onChange={e => setEditingItem({...editingItem, ticketLink: e.target.value})} />
+      <input
+        type="number"
+        step="any"
+        className="input-field"
+        placeholder="Longitude (optional)"
+        value={String(editingItem.locationLongitude ?? '')}
+        onChange={e => setEditingItem({ ...editingItem, locationLongitude: e.target.value })}
+      />
+      <input
+        type="number"
+        step="any"
+        className="input-field"
+        placeholder="Latitude (optional)"
+        value={String(editingItem.locationLatitude ?? '')}
+        onChange={e => setEditingItem({ ...editingItem, locationLatitude: e.target.value })}
+      />
       <div className="md:col-span-2 space-y-3">
         {editingItem.imageUrl && (
           <img src={editingItem.imageUrl} alt="Event" className="w-full max-h-48 object-cover rounded border border-gray-700" />
@@ -252,10 +356,21 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ events, merch, tracks, 
 
   const renderTrackForm = () => (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-      <input className="input-field" placeholder="Title" value={editingItem.title || ''} onChange={e => setEditingItem({...editingItem, title: e.target.value})} required />
-      <input className="input-field" placeholder="Video ID (optional)" value={editingItem.videoId} onChange={e => setEditingItem({...editingItem, videoId: e.target.value})} />
-      <input className="input-field" placeholder="Storage/Stream URL" value={editingItem.storageUrl} onChange={e => setEditingItem({...editingItem, storageUrl: e.target.value})} required />
-      <select className="input-field bg-dark-800" value={editingItem.type} onChange={e => setEditingItem({...editingItem, type: e.target.value})}>
+      <input className="input-field" placeholder="Video ID" value={String(editingItem.videoId || '')} onChange={e => setEditingItem({...editingItem, videoId: e.target.value})} required />
+      <div className="md:col-span-2 space-y-2">
+        <input className="input-field" placeholder="Storage/Stream URL" value={String(editingItem.storageUrl || '')} onChange={e => setEditingItem({...editingItem, storageUrl: e.target.value})} required />
+        {String(editingItem.type) === TrackSource.YOUTUBE && getYouTubeId(String(editingItem.storageUrl || '').trim()) && (
+          <div className="text-xs text-gray-400">
+            Detected YouTube link. Normalized URL: <span className="text-gray-200">{normalizeYoutubeUrl(String(editingItem.storageUrl || '').trim())}</span>
+          </div>
+        )}
+        {String(editingItem.type) === TrackSource.SPOTIFY && isSpotifyUrl(String(editingItem.storageUrl || '')) && String(editingItem.storageUrl || '').includes('spotify.link') && (
+          <div className="text-xs text-gray-400">
+            Tip: Spotify short links (spotify.link/…) don’t always embed reliably. Prefer the canonical open.spotify.com/track/… link.
+          </div>
+        )}
+      </div>
+      <select className="input-field bg-dark-800" value={String(editingItem.type || TrackSource.YOUTUBE)} onChange={e => setEditingItem({...editingItem, type: e.target.value})}>
         {Object.values(TrackSource).map(s => <option key={s} value={s}>{s}</option>)}
       </select>
     </div>
@@ -272,8 +387,6 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ events, merch, tracks, 
         </div>
 
         {renderTabs()}
-
-        {error && <div className="bg-red-500/20 text-red-500 p-4 mb-4 rounded border border-red-500">{error}</div>}
 
         {/* --- LIST VIEW --- */}
         {!editingItem && (
@@ -302,8 +415,8 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ events, merch, tracks, 
                       <td className="p-3 font-bold">{e.title}</td>
                       <td className="p-3 text-sm text-gray-400">{e.startDate} - {e.location}</td>
                       <td className="p-3 text-right">
-                        <button onClick={() => startEdit(e)} className="text-blue-400 hover:text-blue-300 mr-3"><Edit2 size={18}/></button>
-                        <button onClick={() => handleDelete(e.id, 'EVENTS')} className="text-red-500 hover:text-red-400"><Trash2 size={18}/></button>
+                        <button onClick={() => startEdit(e, 'EVENTS')} className="text-blue-400 hover:text-blue-300 mr-3"><Edit2 size={18}/></button>
+                        <button onClick={() => setDeleteConfirm({ id: e.id, type: 'EVENTS' })} className="text-red-500 hover:text-red-400"><Trash2 size={18}/></button>
                       </td>
                     </tr>
                   ))}
@@ -313,8 +426,8 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ events, merch, tracks, 
                       <td className="p-3 font-bold">{m.merchandiseName}</td>
                       <td className="p-3 text-sm text-gray-400">{m.merchandisePrice}</td>
                       <td className="p-3 text-right">
-                        <button onClick={() => startEdit(m)} className="text-blue-400 hover:text-blue-300 mr-3"><Edit2 size={18}/></button>
-                        <button onClick={() => handleDelete(m.merchandiseId, 'MERCH')} className="text-red-500 hover:text-red-400"><Trash2 size={18}/></button>
+                        <button onClick={() => startEdit(m, 'MERCH')} className="text-blue-400 hover:text-blue-300 mr-3"><Edit2 size={18}/></button>
+                        <button onClick={() => setDeleteConfirm({ id: m.merchandiseId, type: 'MERCH' })} className="text-red-500 hover:text-red-400"><Trash2 size={18}/></button>
                       </td>
                     </tr>
                   ))}
@@ -326,7 +439,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ events, merch, tracks, 
                       <td className="p-3 text-right">
                         <button
                           disabled={t.id == null}
-                          onClick={() => t.id != null && startEdit(t)}
+                          onClick={() => t.id != null && startEdit(t, 'MUSIC')}
                           className={`mr-3 ${t.id == null ? 'text-gray-600 cursor-not-allowed' : 'text-blue-400 hover:text-blue-300'}`}
                           title={t.id == null ? 'Cannot edit: missing ID from backend' : 'Edit'}
                         >
@@ -334,7 +447,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ events, merch, tracks, 
                         </button>
                         <button
                           disabled={t.id == null}
-                          onClick={() => t.id != null && handleDelete(t.id, 'MUSIC')}
+                          onClick={() => t.id != null && setDeleteConfirm({ id: t.id, type: 'MUSIC' })}
                           className={`${t.id == null ? 'text-gray-600 cursor-not-allowed' : 'text-red-500 hover:text-red-400'}`}
                           title={t.id == null ? 'Cannot delete: missing ID from backend' : 'Delete'}
                         >
@@ -369,6 +482,40 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ events, merch, tracks, 
         )}
 
       </div>
+
+      {/* Delete confirmation modal */}
+      {deleteConfirm && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setDeleteConfirm(null);
+          }}
+        >
+          <div className="w-full max-w-md rounded-lg border border-gray-700 bg-dark-900 p-6 shadow-2xl">
+            <h3 className="text-xl font-display font-bold text-white mb-2">Confirm delete</h3>
+            <p className="text-sm text-gray-400 mb-6">This action cannot be undone.</p>
+            <div className="flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setDeleteConfirm(null)}
+                className="px-4 py-2 rounded border border-gray-700 text-gray-200 hover:border-mustard-500 hover:text-white"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDelete}
+                className="px-4 py-2 rounded bg-red-600 text-white font-bold hover:bg-red-500"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <style>{`
         .input-field {
           width: 100%;

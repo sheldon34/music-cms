@@ -19,6 +19,7 @@ export interface TrackDto {
   // UI helpers (optional in DTO but useful for UI)
   title?: string;
   artist?: string;
+  thumbnailUrl?: string;
 }
 
 export interface EventsDto {
@@ -29,8 +30,8 @@ export interface EventsDto {
   startDate: string; // ISO Date string (LocalDate)
   ticketLink: string;
   imageUrl: string;
-  LocationLongitude?: number; // Matches Java DTO
-  LocationLatitude?: number;  // Matches Java DTO
+  locationLongitude?: number;
+  locationLatitude?: number;
   status: EventStatus;
 }
 
