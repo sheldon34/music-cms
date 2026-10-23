@@ -1,5 +1,5 @@
 import React, { useState, useEffect, Suspense, lazy } from 'react';
-import { Auth0Provider, useAuth0 } from '@auth0/auth0-react';
+import { Auth0Context, Auth0Provider, useAuth0 } from '@auth0/auth0-react';
 import { ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import Navbar from './components/Navbar';
@@ -11,6 +11,23 @@ import { normalizeDateToIsoYmd, parseLocalDate } from './utils/date';
 
 const Player = lazy(() => import('./components/Player'));
 const AdminDashboard = lazy(() => import('./components/AdminDashboard'));
+
+const PublicAuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+    <Auth0Context.Provider
+        value={{
+            error: undefined,
+            isAuthenticated: false,
+            isLoading: false,
+            user: undefined,
+            loginWithPopup: async () => undefined,
+            loginWithRedirect: async () => undefined,
+            logout: async () => undefined,
+            getAccessTokenSilently: async () => '',
+        } as any}
+    >
+        {children}
+    </Auth0Context.Provider>
+);
 
 // --- Auth Wrapper Component to handle Token Logic ---
 const AuthHandler = () => {
@@ -466,10 +483,25 @@ const App = () => {
     const audience = import.meta.env.VITE_AUTH0_AUDIENCE;
     const redirectUri = import.meta.env.VITE_AUTH0_REDIRECT_URI || window.location.origin;
 
+    const content = (
+        <>
+            <ToastContainer
+                position="bottom-right"
+                autoClose={3500}
+                hideProgressBar={false}
+                newestOnTop
+                closeOnClick
+                pauseOnFocusLoss
+                draggable
+                pauseOnHover
+                theme="dark"
+            />
+            <AppContent />
+        </>
+    );
+
     if (!domain || !clientId) {
-        throw new Error(
-            "Missing Auth0 config. Set VITE_AUTH0_DOMAIN and VITE_AUTH0_CLIENT_ID in .env.local (or .env)."
-        );
+        return <PublicAuthProvider>{content}</PublicAuthProvider>;
     }
 
     return (
@@ -483,18 +515,7 @@ const App = () => {
             }}
             cacheLocation="localstorage"
         >
-            <ToastContainer
-                position="bottom-right"
-                autoClose={3500}
-                hideProgressBar={false}
-                newestOnTop
-                closeOnClick
-                pauseOnFocusLoss
-                draggable
-                pauseOnHover
-                theme="dark"
-            />
-            <AppContent />
+            {content}
         </Auth0Provider>
     );
 };
