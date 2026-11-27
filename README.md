@@ -1,38 +1,41 @@
-# DJ PimPim Frontend
+# DJ PimPim Official Website
 
-A high-performance React application designed for DJ PimPim, featuring a custom Music Player, Tour Dates, and Merchandise store.
+React + Vite + Tailwind CSS website for DJ PimPim, powered by **Sanity CMS** with an embedded **Sanity Studio** admin interface at `/studio`.
 
 ## Setup
 
-1.  **Install Dependencies**:
-    ```bash
-    npm install axios @auth0/auth0-react lucide-react
-    ```
+1. **Install Dependencies**:
+   ```bash
+   npm install
+   ```
 
-2.  **Environment Variables**:
-    Create a `.env.local` file in the root directory (where `package.json` is) and add your Auth0 configuration (or copy from `.env.example`). This allows the frontend to communicate with your secure Spring Boot backend.
+2. **Configure Sanity Environment Variables**:
+   Copy `.env.example` to `.env.local` and set your Sanity project ID and dataset:
+   ```env
+   VITE_SANITY_PROJECT_ID=your_sanity_project_id
+   VITE_SANITY_DATASET=production
+   VITE_SANITY_API_VERSION=2025-02-19
+   ```
+   > Never place any Sanity API write/read tokens into `VITE_*` variables. Public reads use `perspective: 'published'` without a token, and `/studio` authenticates administrators directly via Sanity project membership.
 
-    Important: do **not** put your Auth0 **Client Secret** in the frontend (Vite will bundle it into the browser). If you need Auth0 Management API access, do it from a backend using Client Credentials.
+3. **Configure Sanity CORS Origins**:
+   In [Sanity Manage](https://www.sanity.io/manage), under **API → CORS origins**, add your local and production origins:
+   - `http://localhost:3000` (Allow credentials: enabled for Studio login)
+   - Your production domain (e.g. `https://your-domain.com`, Allow credentials: enabled)
 
-    ```env
-    # API URL (Already defaulted in code, but can be overridden)
-    VITE_API_BASE_URL=https://music-0o1i.onrender.com/api
+4. **Seed Initial Content**:
+   ```bash
+   npx sanity dataset import sanity/seed/initial-content.ndjson production --replace
+   ```
+   If you have live data on the legacy backend, you can also export it while the server is online:
+   ```bash
+   node scripts/migrate-from-legacy.mjs
+   npx sanity dataset import sanity/seed/legacy-export.ndjson production --replace
+   ```
 
-    # Auth0 Configuration (Get these from your Auth0 Dashboard)
-    VITE_AUTH0_DOMAIN=your-dev-domain.us.auth0.com
-    VITE_AUTH0_CLIENT_ID=your-client-id
-    # Audience should be your backend API identifier
-    VITE_AUTH0_AUDIENCE=https://music-app/api
-    ```
-
-3.  **Run**:
-    ```bash
-    npm run dev
-    ```
-
-## Features
-
-*   **Mustard & Dark Theme**: Custom `tailwind.config` setup.
-*   **Sticky Player**: Plays YouTube/Spotify links passed from the backend in `TrackDto.storageUrl` without leaving the page.
-*   **Auth0**: Admin/User login integration. Tokens are automatically attached to Axios requests via `services/api.ts`.
-*   **Responsiveness**: Mobile-first design.
+5. **Run Development Server**:
+   ```bash
+   npm run dev
+   ```
+   - Public website: `http://localhost:3000/`
+   - Administrator Sanity Studio: `http://localhost:3000/studio`

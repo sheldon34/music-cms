@@ -6,16 +6,20 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "sanity": "sanity"
   },
   "dependencies": {
-    "@auth0/auth0-react": "^2.11.0",
-    "axios": "^1.13.2",
+    "@sanity/client": "^8.17.0",
+    "@sanity/image-url": "^2.2.0",
+    "@sanity/vision": "^6.25.0",
     "lucide-react": "^0.562.0",
-    "react": "^19.2.3",
-    "react-dom": "^19.2.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "react-player": "^3.4.0",
-    "react-toastify": "^11.0.5"
+    "react-toastify": "^11.0.5",
+    "sanity": "^6.25.0",
+    "styled-components": "^6.7.0"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",
